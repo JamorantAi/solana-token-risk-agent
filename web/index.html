@@ -1,0 +1,71 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solana 代币风险简报 Agent</title>
+<style>
+body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:760px;margin:24px auto;padding:0 16px;background:#0f1115;color:#e8eaf0}
+h1{font-size:22px} .sub{color:#9aa3b2;font-size:14px}
+.row{display:flex;gap:8px;margin:16px 0} input{flex:1;padding:12px;border-radius:10px;border:1px solid #333;background:#171a21;color:#fff;font-size:15px}
+button{padding:12px 18px;border:0;border-radius:10px;background:#7c5cff;color:#fff;font-size:15px;cursor:pointer}
+button.ghost{background:#232733} .chips button{padding:6px 12px;font-size:13px;margin-right:6px}
+.card{border-radius:14px;padding:18px;margin:16px 0;background:#171a21;border:1px solid #2a2f3d}
+.red{border-color:#e5484d}.yellow{border-color:#f5b301}.green{border-color:#30a46c}
+.score{font-size:40px;font-weight:700} table{width:100%;border-collapse:collapse}td{padding:6px 0;border-bottom:1px solid #262b38}
+td:first-child{color:#9aa3b2;width:38%} .err{color:#ff8589} .note{color:#9aa3b2;font-size:13px}
+</style></head><body>
+<h1>Solana 代币风险简报 Agent</h1>
+<p class="sub">输入币名（如 bonk / solana）或 Solana 合约地址，输出中文大白话结论：红黄绿 + 风险分 + 证据。数据来源 CoinGecko，规则评分，非投资建议。</p>
+<div class="row"><input id="q" placeholder="bonk 或 DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">
+<button id="go">生成简报</button></div>
+<div class="chips">
+<button class="ghost" data-q="bonk">BONK 示例</button>
+<button class="ghost" data-q="solana">SOL 示例</button>
+<button class="ghost" data-q="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">合约地址示例</button>
+<button class="ghost" id="demo">离线演示数据</button>
+</div>
+<div id="out"></div>
+<script src="risk.js"></script>
+<script>
+const $=id=>document.getElementById(id);let last=null;
+const DEMO={name:"Bonk",symbol:"bonk",market_cap_rank:68,platforms:{solana:"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"},
+ market_data:{current_price:{usd:0.0000123},market_cap:{usd:166187215},total_volume:{usd:18234567},
+ price_change_percentage_24h:4.2,ath_change_percentage:{usd:-71.5}}};
+async function fetchCoin(q){
+  const isMint=q.length>=32&&/^[A-Za-z0-9]+$/.test(q);
+  const url=isMint?`https://api.coingecko.com/api/v3/coins/solana/contract/${q}`
+    :`https://api.coingecko.com/api/v3/coins/${q.toLowerCase()}?localization=false&tickers=false&community_data=false&developer_data=false`;
+  const r=await fetch(url,{headers:{accept:"application/json"}});
+  if(!r.ok)throw new Error("CoinGecko 返回 "+r.status+"：查不到该币或触发限流，可点「离线演示数据」看效果，稍后再试。");
+  return r.json();
+}
+function render(coin,source){
+  const m=metrics(coin),{score:s,flags}=score(m),v=verdict(s);
+  last={m,s,flags};
+  $("out").innerHTML=`<div class="card ${v.cls}">
+    <div>${v.icon} <b>${m.name} (${m.symbol})</b> · ${v.label}</div>
+    <div class="score">${s}<span style="font-size:16px;color:#9aa3b2">/100 风险分</span></div>
+    <table>
+    <tr><td>价格</td><td>$${m.price_usd??"无数据"}</td></tr>
+    <tr><td>市值 / 排名</td><td>${m.market_cap?"$"+fmt(m.market_cap):"无数据"} / #${m.market_cap_rank??"-"}</td></tr>
+    <tr><td>24h 成交量</td><td>${m.total_volume_24h?"$"+fmt(m.total_volume_24h):"无数据"}</td></tr>
+    <tr><td>24h 涨跌</td><td>${m.price_change_24h_pct!=null?(m.price_change_24h_pct>=0?"+":"")+m.price_change_24h_pct.toFixed(2)+"%":"无数据"}</td></tr>
+    <tr><td>距历史高点</td><td>${m.ath_change_pct!=null?m.ath_change_pct.toFixed(1)+"%":"无数据"}</td></tr>
+    <tr><td>Solana 合约</td><td style="word-break:break-all">${m.solana_mint||"未确认"}</td></tr></table>
+    <h3>风险信号</h3><ul>${(flags.length?flags:["未触发规则风险信号"]).map(f=>"<li>"+f+"</li>").join("")}</ul>
+    <div class="row"><button id="dlmd">导出简报 .md</button><button class="ghost" id="dljson">导出证据 .json</button>
+    <button class="ghost" id="copy">复制简报</button></div>
+    <p class="note">数据来源：${source}；规则评分，非投资建议。买前请核对合约地址防同名仿盘。</p></div>`;
+  const dl=(name,text,type)=>{const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();};
+  $("dlmd").onclick=()=>dl(m.symbol+"-risk-brief.md",memoText(m,s,flags),"text/markdown");
+  $("dljson").onclick=()=>dl(m.symbol+"-evidence.json",
+    JSON.stringify({metrics:m,risk_score:s,flags,source:"CoinGecko"},null,2),"application/json");
+  $("copy").onclick=()=>navigator.clipboard.writeText(memoText(m,s,flags));
+}
+$("go").onclick=async()=>{const q=$("q").value.trim();if(!q)return;
+  $("out").innerHTML="<p>查询 CoinGecko 中…</p>";
+  try{render(await fetchCoin(q),"CoinGecko 公开 API");}
+  catch(e){$("out").innerHTML=`<p class="err">${e.message}</p>`;}};
+$("q").onkeydown=e=>{if(e.key==="Enter")$("go").click();};
+document.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{$("q").value=b.dataset.q;$("go").click();});
+$("demo").onclick=()=>render(DEMO,"离线演示数据（BONK 快照）");
+</script></body></html>
